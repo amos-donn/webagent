@@ -53,8 +53,8 @@
   `;
 
   const audio = () => window.MezzeAudio || null;
-  const stamp = seconds => (audio()?.stamp ? audio().stamp(seconds) : `${Math.floor((Number(seconds) || 0) / 60)}:${String(Math.round((Number(seconds) || 0) % 60)).padStart(2, '0')}`);
-  const state = { host: null, root: null, island: null, body: null, media: null, lines: [], title: '', idx: -1, raf: 0, scrolled: 0, rate: 1, pip: null, live: false };
+  const stamp = seconds => (audio()?.stamp ? audio().stamp(seconds) : `${Math.floor((Number(seconds) || 0) / 60)}:${String(Math.floor((Number(seconds) || 0) % 60)).padStart(2, '0')}`);
+  const state = { host: null, root: null, island: null, body: null, media: null, lines: [], title: '', idx: -1, raf: 0, scrolled: 0, rate: 1, pip: null, live: false, observer: null };
 
   // The same rule the capture uses: the page's largest media element with a real source.
   function mediaElement() {
@@ -140,7 +140,7 @@
     root.append(island);
     document.documentElement.append(host);
     restorePlace();
-    if (typeof ResizeObserver === 'function') new ResizeObserver(() => savePlace()).observe(island);
+    if (typeof ResizeObserver === 'function') { state.observer = new ResizeObserver(() => savePlace()); state.observer.observe(island); }
 
     state.host = host;
     state.root = root;
@@ -401,6 +401,8 @@
   function destroy() {
     if (state.pip) { try { state.pip.removeEventListener?.('pagehide', restoreFromPip); state.pip.close(); } catch { /* already gone */ } state.pip = null; }
     unbind();
+    state.observer?.disconnect();
+    state.observer = null;
     if (state.raf) cancelAnimationFrame(state.raf);
     state.raf = 0;
     state.host?.remove();

@@ -5,6 +5,7 @@
 // worker has no AudioContext, and it slices the PCM exactly the way the page does, so the panel cannot
 // tell the two apart.
 let run = null;
+let startToken = 0;
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (message?.target !== 'offscreen') return;
@@ -22,6 +23,7 @@ const SILENT_LIMIT = 60;
 const SILENT_PEAK = 0.002;
 
 function stop() {
+  startToken += 1;
   const current = run;
   run = null;
   if (current) current.finish('stopped');
@@ -31,6 +33,7 @@ async function start(message) {
   const audio = globalThis.MezzeAudio;
   if (!audio) return { ok: false, error: 'The audio helpers did not load.' };
   stop();
+  const token = ++startToken;
   const session = String(message.session || '');
   let stream;
   try {
@@ -40,6 +43,11 @@ async function start(message) {
     });
   } catch (error) {
     return { ok: false, error: 'Chrome would not share this tab\'s audio: ' + (error?.message || 'no reason given') + '.' };
+  }
+  // stop() can run while getUserMedia is still waiting; the late stream must not start a second capture.
+  if (token !== startToken) {
+    try { stream.getTracks().forEach(track => track.stop()); } catch { /* already gone */ }
+    return { ok: false, error: 'Capture was stopped.' };
   }
   if (!stream.getAudioTracks?.().length) {
     stream.getTracks().forEach(track => track.stop());

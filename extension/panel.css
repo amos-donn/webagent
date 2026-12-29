@@ -82,7 +82,7 @@ button.brand-badge:hover { background:var(--surface-3); color:var(--ink) }
 .skill-row button { color:var(--faint); flex:none; display:grid; place-items:center; width:18px; height:18px; border-radius:5px }
 .skill-row button:hover { color:var(--ink); background:var(--surface-3) }
 #worker-status { margin-top:8px; font-variant-numeric:tabular-nums }
-#worker-status.bad { color:var(--danger, #b4443a) }
+#worker-status.bad { color:var(--bad) }
 #test-worker { margin-top:10px }
 
 /* ── timeline ───────────────────────────────────────────────────────── */
@@ -415,6 +415,8 @@ dialog[open] { animation:pop .18s ease both }
 .macro-meta { font-size:10.5px; color:var(--faint); font-variant-numeric:tabular-nums }
 .macro-run { display:grid; place-items:center; width:30px; flex:none; color:var(--accent); border-left:1px solid var(--line) }
 .macro-run:hover { background:var(--accent-soft) }
+.macro-pin { display:grid; place-items:center; width:30px; flex:none; color:var(--muted); border-left:1px solid var(--line); font-size:11px }
+.macro-pin:hover { background:var(--accent-soft); color:var(--accent-ink) }
 .macro-drop { display:grid; place-items:center; width:30px; flex:none; color:var(--faint); border-left:1px solid var(--line) }
 .macro-drop:hover { color:var(--bad); background:var(--surface-3) }
 .rec-box { margin-top:8px; padding:10px; border:1px solid var(--accent-line); background:var(--accent-soft); border-radius:var(--radius) }
@@ -425,8 +427,8 @@ dialog[open] { animation:pop .18s ease both }
 .rec-step button { color:var(--faint); flex:none; display:grid; place-items:center; width:18px; height:18px; border-radius:5px }
 .rec-step button:hover { color:var(--bad); background:var(--surface-3) }
 .icon-btn.recording { color:var(--bad) }
-.icon-btn.recording .ph { animation:pulse 1.4s ease-in-out infinite }
-@keyframes pulse { 50% { opacity:.35 } }
+.icon-btn.recording .ph { animation:blink 1.4s ease-in-out infinite }
+@keyframes blink { 50% { opacity:.35 } }
 
 .ph { display:block; flex:none }
 .ph path, svg.ph { pointer-events:none }
@@ -471,6 +473,32 @@ dialog[open] { animation:pop .18s ease both }
   margin:0; padding:12px 15px 16px; border-top:1px solid var(--line); max-height:42vh; overflow:auto;
   white-space:pre-wrap; word-break:break-word; font:11.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
   color:var(--ink-2); background:var(--surface-2);
+}
+
+/* Every clickable control answers a press, not only hover. */
+.text-button:active, .example:active, .tab-btn:active, .tab-pill:active, .tab-drop:active, .plan-mark:active,
+.secondary:active, .skill-run:active, .command-chip:active, .suggest-item:active, .history-open:active,
+.history-drop:active, .macro-open:active, .macro-run:active, .macro-pin:active, .macro-drop:active,
+.files-btn:active, .files-close:active, .files-tab:active, .files-act:active, .files-name:active, .brand-badge:active {
+  transform:scale(.97); filter:brightness(.96);
+}
+@media (prefers-reduced-motion: reduce) {
+  .text-button:active, .example:active, .tab-btn:active, .tab-pill:active, .tab-drop:active, .plan-mark:active,
+  .secondary:active, .skill-run:active, .command-chip:active, .suggest-item:active, .history-open:active,
+  .history-drop:active, .macro-open:active, .macro-run:active, .macro-pin:active, .macro-drop:active,
+  .files-btn:active, .files-close:active, .files-tab:active, .files-act:active, .files-name:active, .brand-badge:active {
+    transform:none;
+  }
+}
+
+/* A 320 px side panel must not push the topbar actions off the edge. */
+@media (max-width: 340px) {
+  .topbar { padding:0 8px; gap:6px; }
+  .brand-name, .brand-dot { display:none; }
+  button.brand-badge { max-width:84px; }
+  .topbar-actions { gap:0; }
+  .composer { padding-left:8px; padding-right:8px; }
+  .suggest { left:8px; right:8px; }
 }
 
 /* approval posture: the card explains which setting stopped the run, and the one-time escape
