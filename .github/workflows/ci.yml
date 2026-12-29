@@ -13,8 +13,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # node --test tests/ resolves the directory as a module and exits 1 on Node 22 and 24; the glob
+      # runs every test file and is what the local checks use.
       - name: Tests
-        run: node --test tests/
+        run: node --test tests/*.test.mjs
       # The rubric suite is data, so it drifts silently: 30 tasks, 91 points.
       - name: Evals rubric
         run: node evals/run.mjs --validate

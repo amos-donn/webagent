@@ -26,7 +26,7 @@ jobs:
 
       # Nothing is published from a tree that does not pass its own checks.
       - name: Tests
-        run: node --test tests/
+        run: node --test tests/*.test.mjs
       - name: Evals rubric
         run: node evals/run.mjs --validate
       - name: Rebuild the extension zip from extension/
