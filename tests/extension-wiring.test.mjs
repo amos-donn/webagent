@@ -54,3 +54,10 @@ test('tab audio capture guards against stop arriving while permission is pending
   assert.match(source, /const token = \+\+startToken;/);
   assert.match(source, /token !== startToken/);
 });
+
+test('the panel stops a run on a final provider failure instead of repeating the same round', async () => {
+  const panel = await read('panel.js');
+  assert.match(panel, /error\.code === 'NO_PROVIDER' \|\| \(res\.status < 500 && res\.status !== 429\)/, 'api must not retry a NO_PROVIDER or 4xx answer');
+  assert.match(panel, /if \(e\.code === 'NO_PROVIDER' \|\| e\.code === 'RATE_LIMIT' \|\|/, 'safeNext must stop the run instead of asking for a fresh look');
+  assert.doesNotMatch(panel, /if \(\/failed \\\(4\/\.test\(e\.message\)/, 'the old 4xx message guess must be gone');
+});

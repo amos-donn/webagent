@@ -337,25 +337,30 @@ async function api(path, data, retries = 2) {
   const base = baseUrl();
   let lastError = new Error('Request failed.');
   for (let attempt = 0; attempt <= retries; attempt++) {
+    let res, out;
     try {
-      const res = await fetch(base + path, { method: 'POST', headers: { 'Content-Type':'application/json' }, body: typeof data === 'string' ? data : JSON.stringify(data), signal: AbortSignal.timeout(REQUEST_TIMEOUT) });
-      const out = await res.json().catch(() => ({}));
-      if (res.ok) { cooldowns = 0; return out; }
-      const error = new Error(out.error || `Request failed (${res.status}).`);
-      if (isRateLimit(res.status, error.message)) {
-        // Waiting does not spend a retry, and the cap keeps a hard outage from hanging forever.
-        if (cooldowns < COOLDOWN_LIMIT) { await cooldown(); attempt -= 1; continue; }
-        error.code = 'RATE_LIMIT';
-        throw error;
-      }
-      if (res.status < 500 && res.status !== 429) throw error;
-      lastError = error;
+      res = await fetch(base + path, { method: 'POST', headers: { 'Content-Type':'application/json' }, body: typeof data === 'string' ? data : JSON.stringify(data), signal: AbortSignal.timeout(REQUEST_TIMEOUT) });
+      out = await res.json().catch(() => ({}));
     } catch (e) {
       lastError = e;
-      if (e.code === 'RATE_LIMIT') throw e;
       if (e.name === 'TimeoutError') e.message = `The Worker did not answer within ${REQUEST_TIMEOUT / 1000}s.`;
-      if (/failed \(4/.test(e.message) || /limit reached/i.test(e.message)) throw e;
+      if (attempt < retries) await sleep(400 * (attempt + 1));
+      continue;
     }
+    if (res.ok) { cooldowns = 0; return out; }
+    const error = new Error(out.error || `Request failed (${res.status}).`);
+    error.status = res.status;
+    if (out.code) error.code = out.code;
+    // The Worker already tried every provider and model, or rejected the request outright. Retrying
+    // the same round only prints the same failure again, so stop here with the one message.
+    if (error.code === 'NO_PROVIDER' || (res.status < 500 && res.status !== 429)) throw error;
+    if (isRateLimit(res.status, error.message)) {
+      // Waiting does not spend a retry, and the cap keeps a hard outage from hanging forever.
+      if (cooldowns < COOLDOWN_LIMIT) { await cooldown(); attempt -= 1; continue; }
+      error.code = 'RATE_LIMIT';
+      throw error;
+    }
+    lastError = error;
     if (attempt < retries) await sleep(400 * (attempt + 1));
   }
   throw lastError;
@@ -1123,6 +1128,12 @@ async function safeNext(run) {
   try { await next(run); }
   catch (e) {
     if (workflow !== run) return;
+    // The Worker already tried every provider and model, or rejected the request outright. A new
+    // look at the page cannot change that, so stop the run with the one error instead of repeating it.
+    if (e.code === 'NO_PROVIDER' || e.code === 'RATE_LIMIT' || (Number.isInteger(e.status) && e.status < 500 && e.status !== 429)) {
+      halt(run, e.message || 'Could not continue.');
+      return;
+    }
     if (run.mode !== 'manual' && (run.apiRetries || 0) < 2) {
       run.apiRetries = (run.apiRetries || 0) + 1;
       pushMessage('note', `${e.message} Retrying with a fresh look at the page.`);

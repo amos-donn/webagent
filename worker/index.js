@@ -13,16 +13,25 @@ const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 // provider; Groq next (cheapest fast inference); OpenRouter last because it can also take images.
 const PROVIDER_ORDER = ['gemini', 'groq', 'openrouter'];
 const PROVIDER_KEYS = { gemini: 'GEMINI_API_KEY', groq: 'GROQ_API_KEY', openrouter: 'OPENROUTER_API_KEY' };
-// Cheapest capable model of each provider, named once here. Prices change, so every one can be
-// replaced by an environment variable without touching code. Gemini fast is gemini-3.5-flash-lite;
-// Groq's cheapest current model is openai/gpt-oss-20b (Groq shut down llama-3.1-8b-instant on
-// August 16, 2026); OpenRouter's cheapest text model is Llama 3.1 8B and its cheapest
-// vision-capable model is Gemini 3.1 Flash Lite. Overrides: GEMINI_MODEL, GROQ_MODEL,
-// OPENROUTER_MODEL and OPENROUTER_VISION_MODEL.
+// Cheapest capable models of each provider, named once here. Each provider keeps a short fallback
+// chain for each capability, so a dead or rate-limited model moves to the next model on the same
+// provider before the next provider is tried. Prices and catalogs change, so every chain can be
+// replaced by an environment variable without touching code; an override is obeyed exactly, as a
+// single model with no fallback. Gemini fast is gemini-3.5-flash-lite (SPEED_MODELS above); Groq's
+// cheap current text models are openai/gpt-oss-20b and openai/gpt-oss-120b (llama-3.1-8b-instant
+// shut down for free and developer keys on August 16, 2026 and is now enterprise-only); OpenRouter
+// defaults are free (:free) models from its live catalog: z-ai/glm-5.3:free for text and
+// google/gemma-4-31b-it:free for vision. Overrides: GEMINI_MODEL, GROQ_MODEL, OPENROUTER_MODEL and
+// OPENROUTER_VISION_MODEL.
 const DEFAULT_MODELS = {
   gemini: { text: SPEED_MODELS.fast, vision: SPEED_MODELS.fast, env: 'GEMINI_MODEL', visionEnv: 'GEMINI_MODEL' },
-  groq: { text: 'openai/gpt-oss-20b', env: 'GROQ_MODEL' },
-  openrouter: { text: 'meta-llama/llama-3.1-8b-instruct', vision: 'google/gemini-3.1-flash-lite', env: 'OPENROUTER_MODEL', visionEnv: 'OPENROUTER_VISION_MODEL' }
+  groq: { text: ['openai/gpt-oss-20b', 'openai/gpt-oss-120b'], env: 'GROQ_MODEL' },
+  openrouter: {
+    text: ['z-ai/glm-5.3:free', 'prime-intellect/intellect-4:free', 'recursive/flint-v1.1:free'],
+    vision: ['google/gemma-4-31b-it:free', 'nvidia/nemotron-3.5-super-vl:free', 'google/gemma-4-26b-a4b-it:free'],
+    env: 'OPENROUTER_MODEL',
+    visionEnv: 'OPENROUTER_VISION_MODEL'
+  }
 };
 const ACTION_TYPES = ['think', 'click', 'type', 'write', 'read', 'scroll', 'wait', 'waitFor', 'navigate', 'switch', 'key', 'fill', 'open', 'gather', 'close', 'see', 'ask', 'remember', 'write_file', 'append_file', 'read_file', 'list_files', 'transcribe', 'done'];
 const KEY_NAMES = ['Enter', 'Escape', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', 'Backspace', 'Delete', 'Insert', 'Space'];
@@ -512,33 +521,29 @@ const keyFor = (env, provider) => String(env?.[PROVIDER_KEYS[provider]] || '').t
 const configuredProviders = env => PROVIDER_ORDER.filter(provider => keyFor(env, provider));
 const cleanModel = value => String(value || '').trim().replace(/^models\//, '');
 const providerLabel = provider => (provider === 'gemini' ? 'Gemini' : provider === 'groq' ? 'Groq' : 'OpenRouter');
-function textModelFor(env, provider, speed = DEFAULT_SPEED) {
+// The ordered model chain for one provider and capability. A configured override replaces the whole
+// chain, because the owner asked for that exact model; otherwise the short default list is used.
+function providerModels(env, provider, capability = 'text', speed = DEFAULT_SPEED) {
   const entry = DEFAULT_MODELS[provider];
-  const override = cleanModel(env?.[entry.env]);
-  if (override) return override;
-  if (provider === 'gemini') return SPEED_MODELS[speedOf(speed)];
-  return entry.text;
+  const override = cleanModel(env?.[capability === 'vision' ? (entry.visionEnv || entry.env) : entry.env]);
+  if (override) return [override];
+  if (provider === 'gemini') {
+    const chosen = SPEED_MODELS[speedOf(speed)];
+    return [chosen, ...FALLBACK_MODELS.filter(model => model !== chosen)];
+  }
+  const list = capability === 'vision' ? (entry.vision || entry.text) : entry.text;
+  return (Array.isArray(list) ? list : [list]).map(cleanModel).filter(Boolean);
 }
-function visionModelFor(env, provider, speed = DEFAULT_SPEED) {
-  const entry = DEFAULT_MODELS[provider];
-  const override = cleanModel(env?.[entry.visionEnv || entry.env]);
-  if (override) return override;
-  if (provider === 'gemini') return SPEED_MODELS[speedOf(speed)];
-  return entry.vision || entry.text;
-}
-function geminiModels(env, speed) {
-  const explicit = cleanModel(env.GEMINI_MODEL);
-  const chosen = SPEED_MODELS[speedOf(speed)];
-  return explicit ? [explicit] : [chosen, ...FALLBACK_MODELS.filter(model => model !== chosen)];
-}
+const textModelFor = (env, provider, speed = DEFAULT_SPEED) => providerModels(env, provider, 'text', speed)[0];
+const visionModelFor = (env, provider, speed = DEFAULT_SPEED) => providerModels(env, provider, 'vision', speed)[0];
 function textCandidates(env, speed) {
   const out = [];
   for (const provider of configuredProviders(env)) {
     const key = keyFor(env, provider);
-    if (provider === 'gemini') {
-      for (const model of geminiModels(env, speed)) out.push({ provider, model, key, protocol: 'gemini' });
-    } else {
-      out.push({ provider, model: textModelFor(env, provider, speed), key, protocol: 'openai', url: provider === 'groq' ? GROQ_URL : OPENROUTER_URL });
+    for (const model of providerModels(env, provider, 'text', speed)) {
+      out.push(provider === 'gemini'
+        ? { provider, model, key, protocol: 'gemini' }
+        : { provider, model, key, protocol: 'openai', url: provider === 'groq' ? GROQ_URL : OPENROUTER_URL });
     }
   }
   return out;
@@ -547,21 +552,31 @@ function textCandidates(env, speed) {
 function visionCandidates(env, speed) {
   const out = [];
   if (keyFor(env, 'gemini')) {
-    for (const model of geminiModels(env, speed)) out.push({ provider: 'gemini', model, key: keyFor(env, 'gemini'), protocol: 'gemini', vision: true });
+    for (const model of providerModels(env, 'gemini', 'vision', speed)) out.push({ provider: 'gemini', model, key: keyFor(env, 'gemini'), protocol: 'gemini', vision: true });
   }
-  if (keyFor(env, 'openrouter')) out.push({ provider: 'openrouter', model: visionModelFor(env, 'openrouter', speed), key: keyFor(env, 'openrouter'), protocol: 'openai', url: OPENROUTER_URL, vision: true });
+  if (keyFor(env, 'openrouter')) {
+    for (const model of providerModels(env, 'openrouter', 'vision', speed)) out.push({ provider: 'openrouter', model, key: keyFor(env, 'openrouter'), protocol: 'openai', url: OPENROUTER_URL, vision: true });
+  }
   return out;
 }
 function providerFailure(thrown, candidate) {
   if (thrown?.name === 'TimeoutError' || thrown?.name === 'AbortError') {
-    return Object.assign(new Error(`${providerLabel(candidate.provider)} did not answer in time for ${candidate.model}.`), { status: 504, retry: false, provider: candidate.provider });
+    return Object.assign(new Error(`${providerLabel(candidate.provider)} did not answer in time for ${candidate.model}.`), { status: 504, retry: false, provider: candidate.provider, model: candidate.model, detail: 'timed out' });
   }
   if (thrown instanceof Error) {
     if (!thrown.status) { thrown.status = 502; thrown.retry = true; }
     if (thrown.provider === undefined) thrown.provider = candidate.provider;
+    if (thrown.model === undefined) thrown.model = candidate.model;
     return thrown;
   }
-  return Object.assign(new Error(String(thrown?.message || 'Provider request failed.')), { status: 502, retry: true, provider: candidate.provider });
+  return Object.assign(new Error(String(thrown?.message || 'Provider request failed.')), { status: 502, retry: true, provider: candidate.provider, model: candidate.model, detail: 'request failed' });
+}
+// One item in the final "all providers failed" message: provider, model, HTTP status and a short reason.
+function failureLine(candidate, error) {
+  const status = Number.isInteger(error?.status) ? `${error.status} ` : '';
+  const raw = error?.detail || error?.message || 'request failed';
+  const detail = clip(String(raw).replace(/\s+/g, ' ').trim(), 160).replace(/[.]+$/, '');
+  return `${providerLabel(candidate.provider)} (${candidate.model}): ${status}${detail}`;
 }
 async function callGemini(candidate, { parts, maxTokens, deadline }) {
   const left = deadline - Date.now();
@@ -581,6 +596,9 @@ async function callGemini(candidate, { parts, maxTokens, deadline }) {
     const detail = clip(data?.error?.message, 200);
     const error = new Error(`Gemini request failed (${response.status}) for ${candidate.model}${detail ? `: ${detail}` : ''}. Check GEMINI_API_KEY and that this model is available to your key.`);
     error.status = response.status;
+    error.detail = detail || 'request failed';
+    error.model = candidate.model;
+    error.provider = 'gemini';
     // A rate limit or an unusable model moves to the next candidate at once instead of waiting on the same key.
     error.retry = response.status >= 500;
     error.fallback = response.status !== 429 && /model/i.test(detail || '');
@@ -594,6 +612,8 @@ async function callGemini(candidate, { parts, maxTokens, deadline }) {
     error.status = 502;
     error.retry = false;
     error.fallback = reason === 'MAX_TOKENS';
+    error.detail = `no content (${reason})`;
+    error.model = candidate.model;
     throw error;
   }
   return { text, model: candidate.model, provider: 'gemini', tokens: { in: Number(data?.usageMetadata?.promptTokenCount) || 0, out: Number(data?.usageMetadata?.candidatesTokenCount) || 0 } };
@@ -623,6 +643,8 @@ async function callOpenAI(candidate, { prompt, image, images, maxTokens, deadlin
     const detail = clip(data?.error?.message || (typeof data?.error === 'string' ? data.error : ''), 200);
     const error = new Error(`${providerLabel(candidate.provider)} request failed (${response.status}) for ${candidate.model}${detail ? `: ${detail}` : ''}.`);
     error.status = response.status;
+    error.detail = detail || 'request failed';
+    error.model = candidate.model;
     error.retry = response.status >= 500;
     error.fallback = response.status === 404 || /model|not found|does not exist|not supported|decommission/i.test(detail || '');
     if (error.fallback) error.retry = false;
@@ -636,6 +658,8 @@ async function callOpenAI(candidate, { prompt, image, images, maxTokens, deadlin
     const error = new Error(`${providerLabel(candidate.provider)} returned no content (${choice?.finish_reason || 'empty reply'}) for ${candidate.model}.`);
     error.status = 502;
     error.retry = false;
+    error.detail = `no content (${choice?.finish_reason || 'empty reply'})`;
+    error.model = candidate.model;
     throw error;
   }
   return { text, model: candidate.model, provider: candidate.provider, tokens: { in: Number(data?.usage?.prompt_tokens) || 0, out: Number(data?.usage?.completion_tokens) || 0 } };
@@ -653,12 +677,13 @@ async function complete(env, { prompt, image, images, maxTokens, speed = DEFAULT
   }
   const started = Date.now();
   const parts = [{ text: prompt }, ...(image ? [{ inlineData: { mimeType: 'image/jpeg', data: image } }] : []), ...extra.map(data => ({ inlineData: { mimeType: 'image/jpeg', data } }))];
-  let lastError = new Error('No model provider answered.');
+  const failures = [];
+  let lastFailure = null;
   for (const candidate of candidates) {
     let failure = null;
     for (let attempt = 1; attempt <= 2; attempt++) {
       if (deadline - Date.now() < 4000) {
-        failure = failure || Object.assign(new Error('The model budget ran out before a provider answered.'), { status: 504, retry: false });
+        failure = failure || Object.assign(new Error('The model budget ran out before a provider answered.'), { status: 504, retry: false, detail: 'model budget ran out' });
         break;
       }
       try {
@@ -672,9 +697,12 @@ async function complete(env, { prompt, image, images, maxTokens, speed = DEFAULT
       }
       await pause(250 * attempt);
     }
-    if (failure) lastError = failure;
+    if (failure) { lastFailure = failure; failures.push(failureLine(candidate, failure)); }
   }
-  throw lastError;
+  // One message that names every provider, model and reason, instead of hiding all but the last.
+  // The HTTP status keeps the last failure's class (429, 5xx, or a 4xx mapped to 400 elsewhere).
+  const status = Number.isInteger(lastFailure?.status) ? lastFailure.status : 502;
+  throw Object.assign(new Error(`No model provider answered. ${failures.join('; ')}.`), { status, code: 'NO_PROVIDER', failures });
 }
 // Transcription is not a JSON task: the audio is the input and the transcript is the whole answer, so
 // this is a plain generateContent with a text response rather than the structured call above. Silence
@@ -823,10 +851,16 @@ export default {
         if (typeof input.goal !== 'string' || !input.goal.trim() || input.goal.length > 4000 || !fits(input.brief, 2000) || !fits(input.context, 20000) || !fits(input.existing, 12000)) return json({ error: 'Invalid write request.' }, 400);
         const spot = spotlight(input.context || '');
         const promptText = writePrompt({ goal: input.goal, brief: input.brief, field: input.field, existing: input.existing }, spot);
-        const writeCandidates = configuredProviders(env).map(provider => provider === 'gemini'
-          ? { provider, protocol: 'gemini', model: textModelFor(env, 'gemini', DEFAULT_SPEED), key: keyFor(env, 'gemini'), url: `${GEMINI_ROOT}${encodeURIComponent(textModelFor(env, 'gemini', DEFAULT_SPEED))}:streamGenerateContent?alt=sse` }
-          : { provider, protocol: 'openai', model: textModelFor(env, provider, DEFAULT_SPEED), key: keyFor(env, provider), url: provider === 'groq' ? GROQ_URL : OPENROUTER_URL });
-        let upstream = null, chosen = null, writeError = null;
+        const writeCandidates = [];
+        for (const provider of configuredProviders(env)) {
+          for (const model of providerModels(env, provider, 'text', DEFAULT_SPEED)) {
+            writeCandidates.push(provider === 'gemini'
+              ? { provider, protocol: 'gemini', model, key: keyFor(env, 'gemini'), url: `${GEMINI_ROOT}${encodeURIComponent(model)}:streamGenerateContent?alt=sse` }
+              : { provider, protocol: 'openai', model, key: keyFor(env, provider), url: provider === 'groq' ? GROQ_URL : OPENROUTER_URL });
+          }
+        }
+        let upstream = null, chosen = null, writeStatus = 502;
+        const writeFailures = [];
         for (const candidate of writeCandidates) {
           try {
             const response = await fetch(candidate.url, {
@@ -845,15 +879,18 @@ export default {
             if (!response.ok) {
               const detail = await response.json().catch(() => null);
               const message = clip(detail?.error?.message || (typeof detail?.error === 'string' ? detail.error : ''), 200);
-              writeError = Object.assign(new Error(`${providerLabel(candidate.provider)} write failed (${response.status})${message ? `: ${message}` : ''}.`), { status: response.status === 429 ? 429 : 502 });
+              writeStatus = response.status === 429 ? 429 : 502;
+              writeFailures.push(failureLine(candidate, { status: response.status, detail: message || 'request failed' }));
               continue;
             }
             upstream = response; chosen = candidate; break;
           } catch (error) {
-            writeError = Object.assign(new Error(`${providerLabel(candidate.provider)} write failed: ${error?.message || 'network error'}.`), { status: 504 });
+            const detail = error?.name === 'TimeoutError' || error?.name === 'AbortError' ? 'timed out' : (error?.message || 'network error');
+            writeStatus = 504;
+            writeFailures.push(failureLine(candidate, { status: 504, detail }));
           }
         }
-        if (!upstream) return json({ error: writeError?.message || 'No provider could write that text.' }, writeError?.status || 502);
+        if (!upstream) return json({ error: `No model provider could write that text. ${writeFailures.join('; ')}.`, code: 'NO_PROVIDER' }, writeStatus);
         const model = chosen.model, provider = chosen.provider;
         // Relay the provider's SSE as our own small event stream so the panel can insert text as it arrives.
         const encoder = new TextEncoder();
@@ -1039,7 +1076,9 @@ Rules: no speaker labels, no timestamps, no commentary, no summary, no translati
       // Keep an upstream rate limit or server/timeout failure as 429/5xx so the panel retries it;
       // only a rejected request is a 400.
       const status = error.status === 429 ? 429 : Number.isInteger(error.status) && error.status >= 500 && error.status <= 599 ? error.status : 400;
-      return json({ error: error.message || 'Request failed.' }, status);
+      const payload = { error: error.message || 'Request failed.' };
+      if (error.code) payload.code = error.code;
+      return json(payload, status);
     }
   }
 };
