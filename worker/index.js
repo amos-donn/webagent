@@ -15,13 +15,14 @@ const PROVIDER_ORDER = ['gemini', 'groq', 'openrouter'];
 const PROVIDER_KEYS = { gemini: 'GEMINI_API_KEY', groq: 'GROQ_API_KEY', openrouter: 'OPENROUTER_API_KEY' };
 // Cheapest capable model of each provider, named once here. Prices change, so every one can be
 // replaced by an environment variable without touching code. Gemini fast is gemini-3.5-flash-lite;
-// Groq's smallest Llama 3.1 is llama-3.1-8b-instant; OpenRouter's cheapest text model is Llama 3.1 8B
-// and its cheapest vision-capable model is Gemini 2.0 Flash Lite. Overrides: GEMINI_MODEL,
-// GROQ_MODEL, OPENROUTER_MODEL and OPENROUTER_VISION_MODEL.
+// Groq's cheapest current model is openai/gpt-oss-20b (Groq shut down llama-3.1-8b-instant on
+// August 16, 2026); OpenRouter's cheapest text model is Llama 3.1 8B and its cheapest
+// vision-capable model is Gemini 3.1 Flash Lite. Overrides: GEMINI_MODEL, GROQ_MODEL,
+// OPENROUTER_MODEL and OPENROUTER_VISION_MODEL.
 const DEFAULT_MODELS = {
   gemini: { text: SPEED_MODELS.fast, vision: SPEED_MODELS.fast, env: 'GEMINI_MODEL', visionEnv: 'GEMINI_MODEL' },
-  groq: { text: 'llama-3.1-8b-instant', env: 'GROQ_MODEL' },
-  openrouter: { text: 'meta-llama/llama-3.1-8b-instruct', vision: 'google/gemini-2.0-flash-lite-001', env: 'OPENROUTER_MODEL', visionEnv: 'OPENROUTER_VISION_MODEL' }
+  groq: { text: 'openai/gpt-oss-20b', env: 'GROQ_MODEL' },
+  openrouter: { text: 'meta-llama/llama-3.1-8b-instruct', vision: 'google/gemini-3.1-flash-lite', env: 'OPENROUTER_MODEL', visionEnv: 'OPENROUTER_VISION_MODEL' }
 };
 const ACTION_TYPES = ['think', 'click', 'type', 'write', 'read', 'scroll', 'wait', 'waitFor', 'navigate', 'switch', 'key', 'fill', 'open', 'gather', 'close', 'see', 'ask', 'remember', 'write_file', 'append_file', 'read_file', 'list_files', 'transcribe', 'done'];
 const KEY_NAMES = ['Enter', 'Escape', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', 'Backspace', 'Delete', 'Insert', 'Space'];
