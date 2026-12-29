@@ -62,14 +62,14 @@ test('text rounds go to the cheapest configured model in order: Gemini, Groq, th
     assert.equal(response.status, 200);
     const out = await response.json();
     assert.equal(out.provider, 'groq');
-    assert.equal(out.model, 'llama-3.1-8b-instant');
+    assert.equal(out.model, 'openai/gpt-oss-20b');
     assert.equal(out.action.type, 'click');
     assert.deepEqual(second.providers(), ['gemini', 'gemini', 'groq'], 'a Gemini rate limit moves to Groq without calling OpenRouter');
     const groqCall = second.calls.at(-1);
     assert.equal(groqCall.url, GROQ_URL);
     assert.equal(groqCall.headers.Authorization, 'Bearer groq-key');
     assert.equal(groqCall.headers['Content-Type'], 'application/json');
-    assert.equal(groqCall.body.model, 'llama-3.1-8b-instant');
+    assert.equal(groqCall.body.model, 'openai/gpt-oss-20b');
     assert.equal(groqCall.body.max_tokens, 2400);
     assert.equal(groqCall.body.temperature, 0);
     assert.deepEqual(groqCall.body.response_format, { type: 'json_object' }, 'the same JSON contract is requested');
@@ -128,7 +128,7 @@ test('a timeout moves to the next provider', async () => {
 
 test('a missing model moves to the next provider', async () => {
   const mock = mockFetch(call => call.provider === 'groq'
-    ? openaiReply(null, { status: 404, detail: 'The model `llama-3.1-8b-instant` does not exist' })
+    ? openaiReply(null, { status: 404, detail: 'The model `openai/gpt-oss-20b` does not exist' })
     : openaiReply({ actions: [click()] }));
   try {
     const response = await worker.fetch(request(textObservation), { DB: db, GROQ_API_KEY: 'groq-key', OPENROUTER_API_KEY: 'openrouter-key' });
@@ -192,7 +192,7 @@ test('vision stays Gemini first, falls back to OpenRouter vision, and names the 
     assert.equal(response.status, 200);
     const out = await response.json();
     assert.equal(out.provider, 'openrouter');
-    assert.equal(out.model, 'google/gemini-2.0-flash-lite-001', 'OpenRouter uses its vision model, not its text model');
+    assert.equal(out.model, 'google/gemini-3.1-flash-lite', 'OpenRouter uses its vision model, not its text model');
     assert.equal(out.action.type, 'click');
     assert.deepEqual(fallback.providers(), ['gemini', 'gemini', 'openrouter'], 'Groq is never asked to take an image');
     const call = fallback.calls.at(-1);
@@ -236,7 +236,7 @@ test('JSON actions from an OpenAI-compatible provider get the same validation an
     assert.equal(out.action.type, 'click');
     assert.equal(out.action.x, 10);
     assert.equal(mock.calls.length, 2);
-    assert.equal(mock.calls[0].body.model, 'llama-3.1-8b-instant');
+    assert.equal(mock.calls[0].body.model, 'openai/gpt-oss-20b');
     assert.match(openaiSaid(mock.calls[1]), /CORRECTION:/);
     assert.match(openaiSaid(mock.calls[1]), /viewport/);
   } finally { mock.restore(); }
@@ -272,7 +272,7 @@ test('plan, skill and judge endpoints can use Groq when Gemini is not configured
     const out = await response.json();
     assert.equal(out.provider, 'groq');
     assert.deepEqual(out.todos.map(todo => todo.title), ['Open the menu', 'Read the hours']);
-    assert.equal(plan.calls[0].body.model, 'llama-3.1-8b-instant');
+    assert.equal(plan.calls[0].body.model, 'openai/gpt-oss-20b');
   } finally { plan.restore(); }
 
   const judge = mockFetch(() => openaiReply({ score: 1, passed: [1], failed: [], notes: 'Proof is in the trace.' }));
@@ -296,7 +296,7 @@ test('/health lists configured providers without printing any key', async () => 
   assert.deepEqual(out.providers, { gemini: true, groq: true, openrouter: false });
   assert.equal(out.provider, 'gemini');
   assert.equal(out.model, 'gemini-3.5-flash-lite');
-  assert.equal(out.models.groq, 'llama-3.1-8b-instant');
+  assert.equal(out.models.groq, 'openai/gpt-oss-20b');
   assert.equal(out.audio, true);
   assert.deepEqual(out.vision, { gemini: true, openrouter: false });
 
@@ -304,7 +304,7 @@ test('/health lists configured providers without printing any key', async () => 
   const body = await groqOnly.json();
   assert.deepEqual(body.providers, { gemini: false, groq: true, openrouter: false });
   assert.equal(body.provider, 'groq');
-  assert.equal(body.model, 'llama-3.1-8b-instant');
+  assert.equal(body.model, 'openai/gpt-oss-20b');
   assert.equal(body.audio, false);
   assert.equal(body.db, false);
 });
@@ -334,13 +334,13 @@ test('/write streams through Groq when Gemini is not configured', async () => {
     assert.match(response.headers.get('content-type'), /text\/event-stream/);
     const events = (await response.text()).split('\n\n').filter(Boolean).map(line => JSON.parse(line.replace(/^data: /, '')));
     assert.equal(events[0].provider, 'groq');
-    assert.equal(events[0].model, 'llama-3.1-8b-instant');
+    assert.equal(events[0].model, 'openai/gpt-oss-20b');
     assert.equal(events.filter(event => event.text).map(event => event.text).join(''), 'Hello world');
     assert.equal(events.at(-1).done, true);
     assert.equal(events.at(-1).chars, 11);
     assert.equal(calls[0].url, GROQ_URL);
     assert.equal(calls[0].headers.Authorization, 'Bearer groq-key');
-    assert.equal(calls[0].body.model, 'llama-3.1-8b-instant');
+    assert.equal(calls[0].body.model, 'openai/gpt-oss-20b');
     assert.equal(calls[0].body.stream, true);
   } finally { globalThis.fetch = original; }
 });
