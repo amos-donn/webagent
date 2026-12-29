@@ -1054,9 +1054,9 @@ async function next(run, prefetched) {
   const started = performance.now();
   const answer = await api('/agent', payload);
   const apiMs = Math.round(performance.now() - started);
-  const { actions, action, completed, incomplete, memory, needScreenshot, ms, tokens, model } = answer;
+  const { actions, action, completed, incomplete, memory, needScreenshot, ms, tokens, model, provider } = answer;
   // The Worker's own timing is the model call; the rest of the round trip is transport.
-  Object.assign(run.timing, { modelMs: Number(ms) || 0, netMs: Math.max(0, apiMs - (Number(ms) || 0)), model: model || '', tokens: tokens || null });
+  Object.assign(run.timing, { modelMs: Number(ms) || 0, netMs: Math.max(0, apiMs - (Number(ms) || 0)), model: model || '', provider: provider || '', tokens: tokens || null });
   if (memory) run.memory = memory;
   run.correction = '';
   if (needScreenshot && !run.wantShot) { if (run.timing) run.timing.screenshotAsked = true; run.wantShot = true; return next(run); }
@@ -2324,7 +2324,14 @@ async function testConnection() {
       status.textContent = `Reachable · ${out.model || 'model unknown'} — but this Worker has no database binding, so every task answers 503. Add a D1 binding named DB.`;
       return;
     }
-    status.textContent = `Reachable · ${out.model || 'model unknown'} · ${out.provider || 'gemini'}${out.db ? ' · db ok' : ''}`;
+    const configured = out.providers ? Object.keys(out.providers).filter(name => out.providers[name]) : [];
+    if (out.providers && !configured.length) {
+      status.classList.add('bad');
+      status.textContent = 'Reachable · no model provider key is configured. Add GEMINI_API_KEY, GROQ_API_KEY or OPENROUTER_API_KEY on the Worker.';
+      return;
+    }
+    const models = configured.map(name => `${name}: ${out.models?.[name] || out.model || 'unknown'}`).join(', ');
+    status.textContent = `Reachable · ${models || `${out.model || 'model unknown'} · ${out.provider || 'gemini'}`}${out.db ? ' · db ok' : ''}${configured.length && !configured.includes('gemini') ? ' · audio needs GEMINI_API_KEY' : ''}`;
   } catch (e) {
     status.classList.add('bad');
     status.textContent = `Not reachable: ${e.message}`;

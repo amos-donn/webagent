@@ -6,7 +6,7 @@ const html = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mezze — an agent in your sidebar</title>
-<meta name="description" content="Mezze is a Chrome side-panel agent that plans, clicks, types and reports inside the browser you already use. No account: it runs on your own Cloudflare Worker with your own Gemini key.">
+<meta name="description" content="Mezze is a Chrome side-panel agent that plans, clicks, types and reports inside the browser you already use. No account: it runs on your own Cloudflare Worker with your own Gemini, Groq or OpenRouter key.">
 <meta name="theme-color" content="#ffffff">
 <meta name="color-scheme" content="light">
 <style>
@@ -163,7 +163,7 @@ const html = `<!doctype html>
         <span>are already in.</span>
       </h1>
       <p class="lede">Mezze sits in the side panel, reads the page, writes a plan, and then clicks, types and scrolls its way through the work — in the tab you starred, on the sites you are already signed into.</p>
-      <p class="meta">No account. No subscription. Your own Cloudflare Worker and your own Gemini key.</p>
+      <p class="meta">No account. No subscription. Your own Cloudflare Worker and your own Gemini, Groq or OpenRouter key.</p>
     </div>
   </section>
 
@@ -225,7 +225,7 @@ const html = `<!doctype html>
     <div class="wrap">
       <p class="label">About</p>
       <h2>One extension, one Worker, no server of ours in the middle.</h2>
-      <p class="muted">The panel reads the page through Chrome's accessibility tree and the debugger, sends a compact observation to a Worker you deploy, and the Worker asks Gemini for the next one to four actions. Your plan and step log stay in Chrome's extension storage; the Worker keeps only rate-limit counters. The API key is a secret on the Worker, never in the extension.</p>
+      <p class="muted">The panel reads the page through Chrome's accessibility tree and the debugger, sends a compact observation to a Worker you deploy, and the Worker asks Gemini, Groq or OpenRouter for the next one to four actions. Your plan and step log stay in Chrome's extension storage; the Worker keeps only rate-limit counters. The API key is a secret on the Worker, never in the extension.</p>
       <p class="muted">It is an unpacked developer build, not a store listing. You install it by hand, and it carries the rough edges that come with that: a Worker to deploy, a key to paste, and Chrome's own <em>started debugging this browser</em> notice while a task runs — that bar is the platform telling the truth, and it goes away when the run stops.</p>
       <p class="muted">What it is not: a way around logins, payments or CAPTCHAs, and not a cloud browser. Every action happens in a tab you can watch, and it stops and says so when something needs you — a password field, a card, a permission, a wall.</p>
     </div>
@@ -243,7 +243,7 @@ const html = `<!doctype html>
             <li>HTTPS sites, plus <code>http://localhost</code> while you develop.</li>
             <li>Pages with a real DOM: forms, docs, dashboards, mail, sheets, search results.</li>
             <li>Video and audio that play in a media element, for transcription.</li>
-            <li>A free Cloudflare account for the Worker and a Google AI Studio key for Gemini.</li>
+            <li>A free Cloudflare account for the Worker and at least one model key: Google AI Studio for Gemini, Groq, or OpenRouter.</li>
           </ul>
         </div>
         <div>
@@ -267,7 +267,7 @@ const html = `<!doctype html>
       <ol>
         <li><b>Download the extension.</b> <a class="text" href="https://github.com/amos-donn/webagent/raw/main/dist/mezze-extension.zip">mezze-extension.zip</a>, a little over 300 KB.</li>
         <li><b>Load it unpacked.</b> Unzip, open <code>chrome://extensions</code>, turn on Developer mode, choose Load unpacked.</li>
-        <li><b>Deploy the Worker.</b> Wrangler deploy with a D1 database bound as <code>DB</code>, and <code>GEMINI_API_KEY</code> as a secret. Steps are in the <a class="text" href="https://github.com/amos-donn/webagent#readme">README</a>.</li>
+        <li><b>Deploy the Worker.</b> Wrangler deploy with a D1 database bound as <code>DB</code>, and any subset of <code>GEMINI_API_KEY</code>, <code>GROQ_API_KEY</code> and <code>OPENROUTER_API_KEY</code> as secrets. Steps are in the <a class="text" href="https://github.com/amos-donn/webagent#readme">README</a>.</li>
         <li><b>Paste the Worker URL</b> in Settings and press Test connection. It names the model that will answer.</li>
         <li><b>Star a tab, type a goal.</b> The plan appears, then the work; Alt+Shift+M opens the panel from anywhere.</li>
       </ol>
