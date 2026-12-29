@@ -410,7 +410,7 @@ async function finalCheck(run, claim, incomplete = []) {
   loading('Checking the result', 'check');
   $('loading-label').textContent = 'Checking the result against the page';
   let shot = null;
-  try { shot = await timed(send('observe', { tabId: run.actingTabId, activate: false }), 20000, 'The final check could not read the page.'); } catch { /* the transcript still allows a report */ }
+  try { shot = await timed(send('observe', { tabId: run.actingTabId, stayPut, shot: true }), 20000, 'The final check could not read the page.'); } catch { /* the transcript still allows a report */ }
   if (workflow !== run) return;
   let report;
   try {
@@ -810,7 +810,7 @@ function describe(action, queued) {
 }
 function showProposal(run, action, queued, quiet = false) {
   proposal = { tabId: run.view.tabId, url: run.view.url, width: run.view.width, height: run.view.height, action: { ...action } };
-  const coordinate = ['click', 'type'].includes(action.type);
+  const coordinate = ['click', 'type'].includes(action.type) && Number.isFinite(action.x) && Number.isFinite(action.y);
   $('marker').hidden = !coordinate;
   if (coordinate && run.view.naturalWidth) {
     $('marker').style.left = `${action.x / run.view.naturalWidth * 100}%`;
@@ -994,7 +994,7 @@ async function next(run, prefetched) {
   run.stalled = hash === run.lastHash ? (run.stalled || 0) + 1 : 0;
   run.apiRetries = 0;
   run.lastHash = hash;
-  const read = await Promise.all(contexts.map(t => timed(send('context', { tabId: t.id }), 15000, 'The context tab did not answer.').then(c => c.text ? { id: t.id, url: c.url, title: c.title, text: c.text.slice(0, 12000) } : null).catch(() => null)));
+  const read = await Promise.all(contexts.map(t => timed(send('context', { tabId: t.id, stayPut }), 15000, 'The context tab did not answer.').then(c => c.text ? { id: t.id, url: c.url, title: c.title, text: c.text.slice(0, 12000) } : null).catch(() => null)));
   const extra = read.filter(Boolean).map(c => ({ url: c.url, title: c.title, text: c.text }));
   // A switch action names a tab by its position in this list, so the mapping must match the payload exactly.
   run.contextTabs = read.filter(Boolean).map(c => c.id);
@@ -1172,7 +1172,7 @@ async function actOnTabs(run, action) {
     await waitForTab(tab.id);
     run.opened = [...(run.opened || []), tab.id];
     run.actingTabId = tab.id;
-    send('group', { tabId: tab.id }).catch(() => {});
+    send('group-tab', { tabId: tab.id }).catch(() => {});
     run.allow = [...new Set([...run.allow, new URL(url).origin])];
     pushMessage('note', stayPut ? `Opened ${hostOf(url)} in a new tab.` : `Opened ${hostOf(url)} in a new tab and switched to it.`);
     return { url, title: tab.title || hostOf(url), effect: { verified: true } };
@@ -1197,7 +1197,7 @@ async function actOnTabs(run, action) {
     for (const token of tokens) {
       const tab = tabByToken(run, token);
       if (!tab.supported) continue;
-      const page = await send('context', { tabId: tab.id }).catch(() => null);
+      const page = await send('context', { tabId: tab.id, stayPut }).catch(() => null);
       if (page?.text) pages.push(`— ${shortTitle(tab)} (${hostOf(tab.url)})\n${String(page.text).slice(0, 4000)}`);
     }
     if (!pages.length) throw new Error('Those tabs had no readable text. Let them load, then gather again.');
@@ -2038,16 +2038,17 @@ function renderMacros() {
     // A pinned macro gets an icon on the page rail, so the one you run all day is a click away.
     const pin = document.createElement('button');
     pin.type = 'button';
-    pin.className = 'macro-drop';
+    pin.className = 'macro-pin';
     pin.textContent = macro.pinned ? '\u25cf' : '\u25cb';
     pin.title = macro.pinned ? 'Remove from the page rail' : 'Keep on the page rail';
     pin.setAttribute('aria-label', pin.title);
     pin.setAttribute('aria-pressed', macro.pinned ? 'true' : 'false');
     pin.addEventListener('click', async () => {
-      macros = macros.map(item => item.id === macro.id ? { ...item, pinned: !item.pinned } : item);
+      const next = !macro.pinned;
+      macros = macros.map(item => item.id === macro.id ? { ...item, pinned: next } : item);
       await chrome.storage.local.set({ [MACROS_KEY]: macros });
       renderMacros();
-      notify(macro.pinned ? 'Removed that macro from the rail.' : 'On the rail — look at the right edge of the page.');
+      notify(next ? 'On the rail — look at the right edge of the page.' : 'Removed that macro from the rail.');
     });
     row.append(open, start, pin, drop); list.append(row);
   }
@@ -2492,7 +2493,7 @@ $('macros-dialog').addEventListener('click', event => { if (event.target === $('
 $('macro-record').addEventListener('click', () => startRecording().catch(e => notify(e.message || 'Could not start recording.', true)));
 $('rec-save').addEventListener('click', () => saveRecording().catch(e => notify(e.message || 'Could not save the macro.', true)));
 $('rec-cancel').addEventListener('click', async () => { await stopRecording(); notify('Recording cancelled.'); });
-$('rec-name').addEventListener('input', () => { if (rec) rec.name = $('rec-name').value; });
+$('rec-name').addEventListener('input', () => { if (rec) { rec.name = $('rec-name').value; saveRec(); } });
 $('history-close').addEventListener('click', event => { event.preventDefault(); $('history-dialog').close(); });
 $('saw-btn').addEventListener('click', openSaw);
 $('saw-close').addEventListener('click', event => { event.preventDefault(); $('saw-dialog').close(); });
@@ -2501,7 +2502,7 @@ $('history-clear').addEventListener('click', async () => {
   if (!confirm('Delete every stored chat in this browser?')) return;
   const keep = workflow ? workflow : null;
   chats = keep ? chats.filter(item => item === chat) : [];
-  if (!chats.length) { chat = null; await newChat(); }
+  if (!chats.length) { chat = null; await newChat(); } else await persist();
   renderHistory();
   notify('Chat history cleared.');
 });
@@ -2585,14 +2586,14 @@ $('slow-toggle').addEventListener('change', async () => {
   notify(slowPages ? 'Waiting up to four seconds for a slow menu before calling an action a failure.' : 'Deciding quickly. A slow menu may look like a failed click.');
 });
 $('stay-toggle').addEventListener('change', async () => {
+  stayPut = $('stay-toggle').checked;
+  await chrome.storage.local.set({ stayPut });
+  notify(stayPut ? 'Working in the background — switch tabs freely.' : 'Switching to the working tab before each action.');
+});
 $('shadow-toggle').addEventListener('change', async () => {
   shadowMode = $('shadow-toggle').checked;
   await chrome.storage.local.set({ shadow: shadowMode }).catch(() => {});
   notify(shadowMode ? 'Preview only — each step is described, nothing is clicked.' : 'Preview off — actions run for real.');
-});
-  stayPut = $('stay-toggle').checked;
-  await chrome.storage.local.set({ stayPut });
-  notify(stayPut ? 'Working in the background — switch tabs freely.' : 'Switching to the working tab before each action.');
 });
 // Plan mode lived only in /plan, /noplan and /auto-plan; the same three states belong in Settings.
 $('plan-mode').addEventListener('change', () => setPlanMode($('plan-mode').value));
@@ -2628,6 +2629,11 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   if (message?.type === 'player-closed' && scriptTab && sender?.tab?.id === scriptTab) scriptTab = null;
   if (sender?.id && sender.id !== chrome.runtime.id) return;
   if (message?.type === 'pointerBlocked') { notify('Pointer is on, but this page blocks the cursor overlay — the click still went ahead.', true); return; }
+  if (message?.type === 'pending-ready' && message.pending?.prompt && !workflow && !macroRun && !rec && !transcribeRun) {
+    $('goal').value = message.pending.prompt; grow(); renderChips();
+    notify(message.pending.site ? 'A request from the page menu is in the box — press send.' : 'A shortcut request is in the box — press send.');
+    return;
+  }
   // The session is on the envelope: it belongs to the recording, not to the action it describes.
   if (message?.type === 'macro-event' && rec && message.session === rec.session) {
     // The sender says which tab the event came from, which is how one recording spans several tabs.
@@ -2641,7 +2647,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
 });
 
 (async () => {
-  const saved = await chrome.storage.local.get(['worker', 'chats', 'activeChat', 'approval', 'planMode', 'lastShot', 'skills', 'bridge', 'pointer', 'speed', 'inputMode', 'slowPages', 'stayPut', 'timings', 'macros']);
+  const saved = await chrome.storage.local.get(['worker', 'chats', 'activeChat', 'approval', 'planMode', 'lastShot', 'skills', 'bridge', 'pointer', 'speed', 'inputMode', 'slowPages', 'stayPut', 'shadow', 'timings', 'macros']);
   macros = Array.isArray(saved.macros) ? saved.macros : [];
   $('worker').value = saved.worker || 'https://webagent.amos-donn.workers.dev';
   skills = Array.isArray(saved.skills) ? saved.skills : [];

@@ -156,7 +156,7 @@ const html = `<!doctype html>
 
   <section class="hero">
     <div class="wrap">
-      <p class="kicker">Chrome side panel · Manifest V3 · 1.8.0</p>
+      <p class="kicker">Chrome side panel · Manifest V3 · 1.10.8</p>
       <h1>
         <span>An agent that works</span>
         <span>in the browser you</span>
@@ -215,7 +215,7 @@ const html = `<!doctype html>
         <div class="row"><dt>Timings</dt><dd>Every round records read, model, act and payload, so a slow run is a number instead of a feeling.</dd></div>
         <div class="row"><dt>Skills</dt><dd>A completed run distilled into a named, parameterised method you can replay somewhere else.</dd></div>
         <div class="row"><dt>Bridge</dt><dd>Drive the same tab from any MCP client. Loopback only, no account, no key.</dd></div>
-        <div class="row"><dt>Cursor</dt><dd>A green dot with a soft halo where it clicks, drawn in a shadow root so it can never intercept a click.</dd></div>
+        <div class="row"><dt>Cursor</dt><dd>A green arrow that glides to each click and ripples where it lands, drawn in a shadow root so it can never intercept a click.</dd></div>
         <div class="row"><dt>Languages</dt><dd>Menus, name and description in English and 简体中文. The panel itself is English.</dd></div>
       </dl>
     </div>
@@ -275,7 +275,7 @@ const html = `<!doctype html>
   </section>
 
   <footer class="wrap">
-    <span>Mezze · 1.8.0 · <a class="text" href="https://github.com/amos-donn/webagent">source</a></span>
+    <span>Mezze · 1.10.8 · <a class="text" href="https://github.com/amos-donn/webagent">source</a></span>
     <span>this Worker also answers /agent · /plan · /review · /write · /skill · /transcribe · /health</span>
   </footer>
 </main>

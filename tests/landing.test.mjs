@@ -66,3 +66,10 @@ test('the page makes no network requests of its own', () => {
   assert.doesNotMatch(landing, /<img/i);
   assert.doesNotMatch(landing, /fetch\(/);
 });
+
+test('the version on the landing page matches the extension manifest', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../extension/manifest.json', import.meta.url), 'utf8'));
+  const seen = [...landing.matchAll(/1\.\d+\.\d+/g)].map(match => match[0]);
+  assert.ok(seen.length >= 2, 'the version is shown in the kicker and footer');
+  for (const version of seen) assert.equal(version, manifest.version, 'a stale landing version ships with the next release');
+});

@@ -17,6 +17,107 @@ const MONEY = /\b(pay|buy|purchase|checkout|place order|transfer|withdraw|delete
 const AX_ROLES = new Set(['button', 'link', 'textbox', 'searchbox', 'combobox', 'checkbox', 'radio', 'switch', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'slider', 'spinbutton', 'listbox']);
 const originOf = value => { try { return new URL(value).origin; } catch { return ''; } };
 function permitted(url) { try { const u = new URL(url); return u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(u.hostname)); } catch { return false; } }
+const SCHEDULES_KEY = Schedule.KEY;
+async function schedules() {
+  const saved = await chrome.storage.local.get(SCHEDULES_KEY).catch(() => ({}));
+  return Array.isArray(saved[SCHEDULES_KEY]) ? saved[SCHEDULES_KEY] : [];
+}
+async function saveSchedules(list) {
+  await chrome.storage.local.set({ [SCHEDULES_KEY]: Array.isArray(list) ? list : [] });
+}
+async function ensureAlarm() {
+  if (!chrome.alarms?.create) return;
+  const existing = await chrome.alarms.get(Schedule.ALARM).catch(() => null);
+  if (!existing) await chrome.alarms.create(Schedule.ALARM, { periodInMinutes: 1 });
+}
+// The alarm books the next slot before it opens the tab, so a run that hangs cannot fire repeatedly.
+async function runDueSchedules() {
+  const list = await schedules();
+  const now = Date.now();
+  const due = Schedule.due(list, now);
+  if (!due.length) return 0;
+  for (const entry of due) entry.nextRun = Schedule.nextAt(now, entry.every);
+  await saveSchedules(list);
+  for (const entry of due) {
+    const url = chrome.runtime.getURL('panel.html') + '?task=' + encodeURIComponent(entry.id) + '&auto=1';
+    await chrome.tabs.create({ url, active: false }).catch(() => {});
+  }
+  return due.length;
+}
+// Tabs the agent navigates gather in one green group named Mezze, reused per window.
+async function groupTab(tabId) {
+  if (!chrome.tabs?.group || !chrome.tabGroups) return false;
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab?.id || tab.windowId == null) return false;
+    const groups = await chrome.tabGroups.query({ windowId: tab.windowId }).catch(() => []);
+    const mine = groups.find(group => group.title === 'Mezze');
+    const groupId = await chrome.tabs.group(mine ? { tabIds: [tab.id], groupId: mine.id } : { tabIds: [tab.id] });
+    if (!mine) await chrome.tabGroups.update(groupId, { title: 'Mezze', color: 'green' }).catch(() => {});
+    return true;
+  } catch { return false; }
+}
+function installMenus() {
+  if (!chrome.contextMenus?.create) return;
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({ id: 'mezze-selection', title: 'Ask Mezze about this selection', contexts: ['selection'] });
+    chrome.contextMenus.create({ id: 'mezze-page', title: 'Look at this page with Mezze', contexts: ['page'] });
+    chrome.contextMenus.create({ id: 'mezze-use', title: 'Use this page in my Mezze task', contexts: ['page', 'link'] });
+  });
+}
+// A menu item or shortcut leaves its request in the composer instead of sending it.
+async function queuePrompt(prompt, { site = '', tabId } = {}) {
+  const text = String(prompt || '').trim().slice(0, 4000);
+  if (!text) return false;
+  const pending = { prompt: text, site: String(site || ''), at: Date.now() };
+  await chrome.storage.session.set({ pendingPrompt: pending }).catch(() => {});
+  chrome.runtime.sendMessage({ type: 'pending-ready', pending }).catch(() => {});
+  try {
+    const tab = tabId ? await chrome.tabs.get(tabId).catch(() => null) : (await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []))[0];
+    if (chrome.sidePanel?.open && tab?.windowId != null) await chrome.sidePanel.open({ windowId: tab.windowId });
+  } catch { /* the panel reads pendingPrompt when it opens */ }
+  return true;
+}
+async function selectedText(tabId) {
+  const frames = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: () => String(window.getSelection?.() || '').trim().slice(0, 2000)
+  }).catch(() => []);
+  return String(frames?.[0]?.result || '').trim();
+}
+chrome.alarms?.onAlarm?.addListener(alarm => {
+  if (alarm?.name === Schedule.ALARM) runDueSchedules().catch(() => {});
+});
+chrome.runtime.onInstalled.addListener(() => {
+  installMenus();
+  ensureAlarm().catch(() => {});
+});
+chrome.runtime.onStartup?.addListener?.(() => { ensureAlarm().catch(() => {}); });
+chrome.contextMenus?.onClicked?.addListener((info, tab) => {
+  const selection = String(info.selectionText || '').trim().slice(0, 2000);
+  if (info.menuItemId === 'mezze-selection') {
+    queuePrompt(selection ? `Tell me about this selection:\n\n${selection}` : 'Tell me about the selected part of this page.', { site: 'selection', tabId: tab?.id }).catch(() => {});
+  } else if (info.menuItemId === 'mezze-page') {
+    queuePrompt(`Summarize ${tab?.title || 'this page'}.`, { site: 'page', tabId: tab?.id }).catch(() => {});
+  } else if (info.menuItemId === 'mezze-use') {
+    queuePrompt(tab?.url ? `Use this page: ${tab.url}` : '', { site: 'page', tabId: tab?.id }).catch(() => {});
+  }
+});
+chrome.commands?.onCommand?.addListener(command => {
+  (async () => {
+    if (command !== 'ask-selection' && command !== 'summarise-page') return;
+    const tab = (await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []))[0];
+    if (!tab?.id) return;
+    if (command === 'ask-selection') {
+      const text = await selectedText(tab.id);
+      await queuePrompt(text ? `Tell me about this selection:\n\n${text}` : 'Tell me about the selected part of this page.', { site: 'selection', tabId: tab.id });
+    } else {
+      await queuePrompt(`Summarize ${tab.title || 'this page'}.`, { site: 'page', tabId: tab.id });
+    }
+  })().catch(() => {});
+});
+installMenus();
+ensureAlarm().catch(() => {});
 async function debug(tabId, fn) { const target = { tabId }; await chrome.debugger.attach(target, '1.3'); try { return await fn(target); } finally { await chrome.debugger.detach(target).catch(() => {}); } }
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // SPA routing, tracking parameters and trailing slashes change the URL without changing the page.
@@ -366,7 +467,7 @@ function writeBoxHide() {
   return true;
 }
 const KEY_MAP = {
-  Enter: { code: 'Enter', vk: 13, text: '\r' }, Escape: { code: 'Escape', vk: 27, text: 'Escape' }, Tab: { code: 'Tab', vk: 9, text: '\t' },
+  Enter: { code: 'Enter', vk: 13, text: '\r' }, Escape: { code: 'Escape', vk: 27 }, Tab: { code: 'Tab', vk: 9 },
   Backspace: { code: 'Backspace', vk: 8 }, Delete: { code: 'Delete', vk: 46 }, Insert: { code: 'Insert', vk: 45 }, Space: { code: 'Space', vk: 32, text: ' ' },
   ArrowUp: { code: 'ArrowUp', vk: 38 }, ArrowDown: { code: 'ArrowDown', vk: 40 }, ArrowLeft: { code: 'ArrowLeft', vk: 37 }, ArrowRight: { code: 'ArrowRight', vk: 39 },
   PageUp: { code: 'PageUp', vk: 33 }, PageDown: { code: 'PageDown', vk: 34 }, Home: { code: 'Home', vk: 36 }, End: { code: 'End', vk: 35 }
@@ -825,10 +926,17 @@ function installRecorder(session) {
   const onClick = event => {
     if (!event.isTrusted) return;
     const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
-    const el = path.find(node => node && node.nodeType === 1 && harmless(node)) || event.target;
-    if (!el || el.nodeType !== 1 || el === document.body || el === document.documentElement) return;
+    const picked = path.find(node => node && node.nodeType === 1 && harmless(node)) || event.target;
+    if (!picked || picked.nodeType !== 1 || picked === document.body || picked === document.documentElement) return;
+    // Click the control itself, not the span or icon inside it: replay matches controls by role and name.
+    const el = picked.closest?.(INTERACTIVE) || picked;
+    if (el === document.body || el === document.documentElement) return;
     // A click that only focuses a field is not a step: the fill that follows says what happened.
-    if (isEditable(el) || el.tagName === 'SELECT' || el.tagName === 'OPTION') { state.field = isEditable(el) ? el : null; return; }
+    if (isEditable(el) || el.tagName === 'SELECT' || el.tagName === 'OPTION') {
+      if (state.field && state.field !== el) flush();
+      state.field = isEditable(el) ? el : null;
+      return;
+    }
     // Someone who types and immediately clicks Save is inside the debounce window: the pending text
     // is a step too, and dropping it here would lose what they wrote.
     flush();
@@ -848,7 +956,7 @@ function installRecorder(session) {
     if (el?.tagName === 'SELECT') { flush(); send({ type: 'select', target: candidatesFor(el), label: nameOf(el), value: String(el.value ?? '') }); return; }
     if (isEditable(el)) flush();
   };
-  const onFocus = event => { const el = event.target; if (isEditable(el)) state.field = el; };
+  const onFocus = event => { const el = event.target; if (!isEditable(el)) return; if (state.field && state.field !== el) flush(); state.field = el; };
   // A keystroke is a step when replaying it does the same thing again: submitting a field, closing a
   // dialog, or a command aimed at the page rather than at a caret. Inside a field, typing, pasting,
   // undoing and selecting all end up in that field's recorded value, and replaying the shortcut would
@@ -982,9 +1090,10 @@ async function captureMediaAudio(session) {
   };
   const finish = reason => {
     if (stopped) return;
-    stopped = true;
     clearInterval(ticker);
+    // Flush before marking stopped, because flush refuses to send anything once stopped.
     flush();
+    stopped = true;
     media.removeEventListener?.('ended', onEnded);
     media.removeEventListener?.('pause', onCut);
     media.removeEventListener?.('seeked', onCut);
@@ -1224,7 +1333,8 @@ async function writeInto(fresh, action, message) {
           goal: message.goal || '', brief: action.brief, field: label,
           existing: focused.kind === 'editable' ? String(focused.value || '').slice(0, 12000) : '',
           context: String(page.text || '').slice(0, 12000), url: fresh.url
-        })
+        }),
+        signal: AbortSignal.timeout(120000)
       });
       if (!response.ok || !response.body) {
         const detail = await response.json().catch(() => ({}));
@@ -1349,7 +1459,8 @@ async function actOnTab(fresh, action, message) {
     const outcome = await writeInto(fresh, action, message);
     return { ...outcome, notice: gate?.notice };
   }
-  const before = await signature(fresh.id);
+  const beforeState = await watched(fresh.id);
+  const before = sigOf(beforeState);
   if (action.type === 'select') {
     const point = action.target ? await targetBox(fresh.id, action.target, message.waitMs) : null;
     if (!point) fail('STALE_REF', 'That list is no longer on the page, so the recorded option could not be chosen.');
@@ -1426,6 +1537,7 @@ async function ensureBridge() {
   } catch { bridgeSocket = null; }
 }
 async function handle(message) {
+  if (message.type === 'pending-ready') return { ok: true };
   if (message.type === 'notify') { await notifyDone(message.title, message.message); return { shown: true }; }
   if (message.type === 'pending') {
     const saved = (await chrome.storage.session.get('pendingPrompt').catch(() => ({}))).pendingPrompt || null;
@@ -1599,7 +1711,9 @@ async function handle(message) {
     let page;
     try { page = await readPage(tab.id); }
     catch {
-      // A sleeping or long-backgrounded tab can refuse injection; waking it once usually fixes that.
+      // A sleeping or long-backgrounded tab can refuse injection; waking it usually fixes that, but
+      // only when the user allowed switching tabs. Never drag them away from the tab they are reading.
+      if (message.stayPut !== false) throw new Error('That context tab could not be read without switching to it. Bring it to the front, or turn off Stay on my tab.');
       await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
       await sleep(400);
       page = await readPage(tab.id);
