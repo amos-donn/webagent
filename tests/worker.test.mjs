@@ -588,7 +588,7 @@ test('a Gemini rate limit comes back as 429 so the panel can wait it out', async
   try {
     const response = await worker.fetch(request(observation), { DB:db, GEMINI_API_KEY:'test-key' });
     assert.equal(response.status, 429, 'a limit is not a rejected request');
-    assert.match((await response.json()).error, /Gemini request failed \(429\)/);
+    assert.match((await response.json()).error, /Gemini \(gemini-3\.5-flash-lite\): 429 Resource has been exhausted/);
   } finally { globalThis.fetch = original; }
 });
 

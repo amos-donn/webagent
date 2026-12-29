@@ -87,13 +87,13 @@ test('text rounds go to the cheapest configured model in order: Gemini, Groq, th
     assert.equal(response.status, 200);
     const out = await response.json();
     assert.equal(out.provider, 'openrouter');
-    assert.equal(out.model, 'meta-llama/llama-3.1-8b-instruct');
+    assert.equal(out.model, 'z-ai/glm-5.3:free');
     assert.equal(out.action.type, 'click');
-    assert.deepEqual(third.providers(), ['gemini', 'gemini', 'groq', 'openrouter']);
+    assert.deepEqual(third.providers(), ['gemini', 'gemini', 'groq', 'groq', 'openrouter']);
     const openrouterCall = third.calls.at(-1);
     assert.equal(openrouterCall.url, OPENROUTER_URL);
     assert.equal(openrouterCall.headers.Authorization, 'Bearer openrouter-key');
-    assert.equal(openrouterCall.body.model, 'meta-llama/llama-3.1-8b-instruct');
+    assert.equal(openrouterCall.body.model, 'z-ai/glm-5.3:free');
   } finally { third.restore(); }
 });
 
@@ -107,7 +107,7 @@ test('a rate limit moves to the next provider', async () => {
     const out = await response.json();
     assert.equal(out.provider, 'openrouter');
     assert.equal(out.action.type, 'click');
-    assert.deepEqual(mock.providers(), ['groq', 'openrouter']);
+    assert.deepEqual(mock.providers(), ['groq', 'groq', 'openrouter']);
   } finally { mock.restore(); }
 });
 
@@ -122,7 +122,7 @@ test('a timeout moves to the next provider', async () => {
     const out = await response.json();
     assert.equal(out.provider, 'openrouter');
     assert.equal(out.action.type, 'click');
-    assert.deepEqual(mock.providers(), ['groq', 'openrouter']);
+    assert.deepEqual(mock.providers(), ['groq', 'groq', 'openrouter']);
   } finally { mock.restore(); }
 });
 
@@ -136,7 +136,7 @@ test('a missing model moves to the next provider', async () => {
     const out = await response.json();
     assert.equal(out.provider, 'openrouter');
     assert.equal(out.action.type, 'click');
-    assert.deepEqual(mock.providers(), ['groq', 'openrouter'], 'a missing model is not retried on the same provider');
+    assert.deepEqual(mock.providers(), ['groq', 'groq', 'openrouter'], 'a missing model moves to the next model, then the next provider');
   } finally { mock.restore(); }
 });
 
@@ -150,7 +150,7 @@ test('an empty reply moves to the next provider', async () => {
     const out = await response.json();
     assert.equal(out.provider, 'openrouter');
     assert.equal(out.action.type, 'click');
-    assert.deepEqual(mock.providers(), ['groq', 'openrouter']);
+    assert.deepEqual(mock.providers(), ['groq', 'groq', 'openrouter']);
   } finally { mock.restore(); }
 });
 
@@ -192,7 +192,7 @@ test('vision stays Gemini first, falls back to OpenRouter vision, and names the 
     assert.equal(response.status, 200);
     const out = await response.json();
     assert.equal(out.provider, 'openrouter');
-    assert.equal(out.model, 'google/gemini-3.1-flash-lite', 'OpenRouter uses its vision model, not its text model');
+    assert.equal(out.model, 'google/gemma-4-31b-it:free', 'OpenRouter uses its vision model, not its text model');
     assert.equal(out.action.type, 'click');
     assert.deepEqual(fallback.providers(), ['gemini', 'gemini', 'openrouter'], 'Groq is never asked to take an image');
     const call = fallback.calls.at(-1);
@@ -343,4 +343,101 @@ test('/write streams through Groq when Gemini is not configured', async () => {
     assert.equal(calls[0].body.model, 'openai/gpt-oss-20b');
     assert.equal(calls[0].body.stream, true);
   } finally { globalThis.fetch = original; }
+});
+
+test('an OpenRouter vision model that is dead or rate limited moves to the next free vision model', async () => {
+  const dead = mockFetch((call, index) => index === 0
+    ? openaiReply(null, { status: 404, detail: 'No endpoints found for google/gemma-4-31b-it:free.' })
+    : openaiReply({ actions: [click()] }));
+  try {
+    const response = await worker.fetch(request(visionObservation), { DB: db, OPENROUTER_API_KEY: 'openrouter-key' });
+    assert.equal(response.status, 200);
+    const out = await response.json();
+    assert.equal(out.provider, 'openrouter');
+    assert.equal(out.model, 'nvidia/nemotron-3.5-super-vl:free', 'the next OpenRouter vision model answers');
+    assert.equal(out.action.type, 'click');
+    assert.deepEqual(dead.calls.map(call => call.body.model), ['google/gemma-4-31b-it:free', 'nvidia/nemotron-3.5-super-vl:free']);
+    assert.deepEqual(dead.providers(), ['openrouter', 'openrouter']);
+    assert.ok(Array.isArray(dead.calls[1].body.messages[0].content), 'the fallback call still carries the image');
+  } finally { dead.restore(); }
+
+  const rate = mockFetch((call, index) => index === 0
+    ? openaiReply(null, { status: 429, detail: 'rate limit exceeded' })
+    : openaiReply({ actions: [click()] }));
+  try {
+    const response = await worker.fetch(request(visionObservation), { DB: db, OPENROUTER_API_KEY: 'openrouter-key' });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).model, 'nvidia/nemotron-3.5-super-vl:free');
+    assert.deepEqual(rate.calls.map(call => call.body.model), ['google/gemma-4-31b-it:free', 'nvidia/nemotron-3.5-super-vl:free']);
+  } finally { rate.restore(); }
+});
+
+test('an env override is obeyed exactly, with no fallback models', async () => {
+  const mock = mockFetch(call => openaiReply(null, { status: 404, detail: `The model \`${call.body.model}\` does not exist` }));
+  try {
+    const response = await worker.fetch(request(textObservation), { DB: db, OPENROUTER_API_KEY: 'openrouter-key', OPENROUTER_MODEL: 'vendor/paid-model' });
+    assert.equal(response.status, 400, 'a 404 is a rejected request, not a 5xx or 429 retry');
+    const out = await response.json();
+    assert.equal(out.code, 'NO_PROVIDER');
+    assert.equal(mock.calls.length, 1, 'only the overridden model is tried');
+    assert.equal(mock.calls[0].body.model, 'vendor/paid-model');
+    assert.match(out.error, /OpenRouter \(vendor\/paid-model\): 404 /);
+  } finally { mock.restore(); }
+});
+
+test('a paid-model 402 moves on and is never retried as a loop', async () => {
+  const single = mockFetch(() => openaiReply(null, { status: 402, detail: 'Insufficient credits' }));
+  try {
+    const response = await worker.fetch(request(textObservation), { DB: db, OPENROUTER_API_KEY: 'openrouter-key', OPENROUTER_MODEL: 'meta-llama/llama-3.1-8b-instruct' });
+    assert.equal(response.status, 400, 'a 402 is a rejected request, not a 5xx or 429 retry');
+    const out = await response.json();
+    assert.equal(out.code, 'NO_PROVIDER');
+    assert.equal(single.calls.length, 1, 'a 402 is final, so the same model is not called again');
+    assert.equal(out.error, 'No model provider answered. OpenRouter (meta-llama/llama-3.1-8b-instruct): 402 Insufficient credits.');
+  } finally { single.restore(); }
+
+  const chain = mockFetch((call, index) => index === 0
+    ? openaiReply(null, { status: 402, detail: 'Insufficient credits' })
+    : openaiReply({ actions: [click()] }));
+  try {
+    const response = await worker.fetch(request(textObservation), { DB: db, OPENROUTER_API_KEY: 'openrouter-key' });
+    assert.equal(response.status, 200);
+    const out = await response.json();
+    assert.equal(out.model, 'prime-intellect/intellect-4:free');
+    assert.equal(chain.calls.length, 2, 'a 402 on the first candidate moves to the next candidate, not a retry');
+    assert.deepEqual(chain.calls.map(call => call.body.model), ['z-ai/glm-5.3:free', 'prime-intellect/intellect-4:free']);
+  } finally { chain.restore(); }
+});
+
+test('when every candidate fails the error lists each provider, model and reason', async () => {
+  const mock = mockFetch(call => call.provider === 'groq'
+    ? openaiReply(null, { status: 401, detail: 'Invalid API key' })
+    : openaiReply(null, { status: 429, detail: 'rate limit exceeded' }));
+  try {
+    const response = await worker.fetch(request(textObservation), { DB: db, GROQ_API_KEY: 'groq-key', OPENROUTER_API_KEY: 'openrouter-key' });
+    assert.equal(response.status, 429, 'the last failure was a rate limit');
+    const out = await response.json();
+    assert.equal(out.code, 'NO_PROVIDER');
+    assert.equal(out.error, 'No model provider answered. Groq (openai/gpt-oss-20b): 401 Invalid API key; Groq (openai/gpt-oss-120b): 401 Invalid API key; OpenRouter (z-ai/glm-5.3:free): 429 rate limit exceeded; OpenRouter (prime-intellect/intellect-4:free): 429 rate limit exceeded; OpenRouter (recursive/flint-v1.1:free): 429 rate limit exceeded.');
+    assert.deepEqual(mock.calls.map(call => [call.provider, call.body.model]), [
+      ['groq', 'openai/gpt-oss-20b'],
+      ['groq', 'openai/gpt-oss-120b'],
+      ['openrouter', 'z-ai/glm-5.3:free'],
+      ['openrouter', 'prime-intellect/intellect-4:free'],
+      ['openrouter', 'recursive/flint-v1.1:free']
+    ]);
+  } finally { mock.restore(); }
+});
+
+test('/write reports every failed candidate and keeps the last failure status', async () => {
+  const mock = mockFetch(call => call.provider === 'groq'
+    ? openaiReply(null, { status: 401, detail: 'Invalid API key' })
+    : openaiReply(null, { status: 429, detail: 'quota exceeded' }));
+  try {
+    const response = await worker.fetch(request({ goal: 'Write it', brief: 'One line' }, '/write'), { DB: db, GROQ_API_KEY: 'groq-key', OPENROUTER_API_KEY: 'openrouter-key' });
+    assert.equal(response.status, 429);
+    const out = await response.json();
+    assert.equal(out.code, 'NO_PROVIDER');
+    assert.equal(out.error, 'No model provider could write that text. Groq (openai/gpt-oss-20b): 401 Invalid API key; Groq (openai/gpt-oss-120b): 401 Invalid API key; OpenRouter (z-ai/glm-5.3:free): 429 quota exceeded; OpenRouter (prime-intellect/intellect-4:free): 429 quota exceeded; OpenRouter (recursive/flint-v1.1:free): 429 quota exceeded.');
+  } finally { mock.restore(); }
 });
